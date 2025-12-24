@@ -4,7 +4,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph, Row, Table, Wrap},
+    widgets::{Block, BorderType, Borders, Paragraph, Row, Sparkline, Table, Wrap},
     Frame,
 };
 
@@ -13,16 +13,20 @@ pub fn draw_ui(f: &mut Frame, app: &App) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),  // Header
+            Constraint::Length(6),  // Bandwidth graph
             Constraint::Length(3),  // Filter input
             Constraint::Min(10),    // Main content
             Constraint::Length(8),  // Detail panel
+            Constraint::Length(3),  // Status bar
         ])
         .split(f.size());
 
     draw_header(f, chunks[0], app);
-    draw_filter_input(f, chunks[1], app);
-    draw_connections_list(f, chunks[2], app);
-    draw_detail_panel(f, chunks[3], app);
+    draw_bandwidth_graph(f, chunks[1], app);
+    draw_filter_input(f, chunks[2], app);
+    draw_connections_list(f, chunks[3], app);
+    draw_detail_panel(f, chunks[4], app);
+    draw_status_bar(f, chunks[5], app);
 
     // Draw detail view popup if in DetailView mode
     if app.mode == AppMode::DetailView {
@@ -41,7 +45,7 @@ pub fn draw_ui(f: &mut Frame, app: &App) {
 }
 
 fn draw_header(f: &mut Frame, area: Rect, app: &App) {
-    let total_count = format!("{} total", app.connections.len());
+    let total_count = format!("{}  connections", app.connections.len());
     let filtered_count = if app.filter_input.is_empty() {
         String::new()
     } else {
@@ -49,57 +53,102 @@ fn draw_header(f: &mut Frame, area: Rect, app: &App) {
     };
 
     let pause_indicator = if app.paused {
-        Span::styled(" [PAUSED]", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))
+        Span::styled(" [PAUSED] ", Style::default().fg(Color::Black).bg(Color::Red).add_modifier(Modifier::BOLD))
     } else {
         Span::raw("")
     };
 
-    let sort_indicator = format!("Sort: {}", app.get_sort_indicator());
+    let sort_indicator = format!(" {} Sort: {}", if app.sort_ascending { "▲" } else { "▼" }, app.get_sort_indicator());
 
-    let title = vec![
-        Line::from(vec![
-            Span::styled("Network Monitor", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-            pause_indicator,
-            Span::raw("  |  "),
-            Span::styled("↑ ", Style::default().fg(Color::Red)),
-            Span::raw(format_rate(app.total_upload_rate)),
-            Span::raw("  "),
-            Span::styled("↓ ", Style::default().fg(Color::Green)),
-            Span::raw(format_rate(app.total_download_rate)),
-            Span::raw("  |  "),
-            Span::styled(total_count, Style::default().fg(Color::Yellow)),
-            Span::styled(filtered_count, Style::default().fg(Color::Magenta)),
-            Span::raw("  |  "),
-            Span::styled(sort_indicator, Style::default().fg(Color::Blue)),
-        ]),
-        Line::from(vec![
-            Span::styled("[↑/↓/j/k]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Nav  "),
-            Span::styled("[PgUp/PgDn]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Fast  "),
-            Span::styled("[Home/End]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Jump  "),
-            Span::styled("[Enter/d]", Style::default().fg(Color::Yellow)),
-            Span::raw(" View  "),
-            Span::styled("[i]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Packets  "),
-            Span::styled("[/]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Filter  "),
-            Span::styled("[s/S]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Sort  "),
-            Span::styled("[p]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Pause  "),
-            Span::styled("[e/E]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Export  "),
-            Span::styled("[h]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Help  "),
-            Span::styled("[q]", Style::default().fg(Color::Yellow)),
-            Span::raw(" Quit"),
-        ]),
-    ];
+    let title = Line::from(vec![
+        Span::styled("  Network Monitor ", Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        pause_indicator,
+        Span::raw("  "),
+        Span::styled(total_count, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(filtered_count, Style::default().fg(Color::Magenta)),
+        Span::raw("  │  "),
+        Span::styled(sort_indicator, Style::default().fg(Color::Blue)),
+    ]);
 
     let paragraph = Paragraph::new(title)
-        .block(Block::default().borders(Borders::ALL))
+        .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Cyan)))
+        .alignment(Alignment::Left);
+
+    f.render_widget(paragraph, area);
+}
+
+fn draw_bandwidth_graph(f: &mut Frame, area: Rect, app: &App) {
+    // Split area horizontally for upload and download graphs
+    let chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .split(area);
+
+    // Prepare data for sparklines (convert to u64 for sparkline widget)
+    let upload_data: Vec<u64> = app.upload_rate_history
+        .iter()
+        .map(|&rate| rate as u64)
+        .collect();
+
+    let download_data: Vec<u64> = app.download_rate_history
+        .iter()
+        .map(|&rate| rate as u64)
+        .collect();
+
+    // Get max values for scaling
+    let max_upload = upload_data.iter().max().copied().unwrap_or(1);
+    let max_download = download_data.iter().max().copied().unwrap_or(1);
+
+    // Upload sparkline
+    let upload_sparkline = Sparkline::default()
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Red))
+                .title(format!(" ▲ Upload: {} (peak: {}) ",
+                    format_rate(app.total_upload_rate),
+                    format_rate(max_upload as f64)
+                ))
+        )
+        .data(&upload_data)
+        .style(Style::default().fg(Color::Red))
+        .max(max_upload);
+
+    // Download sparkline
+    let download_sparkline = Sparkline::default()
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Green))
+                .title(format!(" ▼ Download: {} (peak: {}) ",
+                    format_rate(app.total_download_rate),
+                    format_rate(max_download as f64)
+                ))
+        )
+        .data(&download_data)
+        .style(Style::default().fg(Color::Green))
+        .max(max_download);
+
+    f.render_widget(upload_sparkline, chunks[0]);
+    f.render_widget(download_sparkline, chunks[1]);
+}
+
+fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
+    let mode_help = match app.mode {
+        AppMode::Normal => "Navigation: ↑↓/jk | View: d/i | Filter: / | Sort: s/S | Pause: p | Help: h/?  | Quit: q/Ctrl+C",
+        AppMode::FilterInput => "Tab: Next field | Type to filter | Enter: Apply | ESC: Clear all",
+        AppMode::DetailView => "Press ESC, Enter, or q to close detail view",
+        AppMode::Help => "Press ESC, h, ?, or q to close help screen",
+        AppMode::PacketInspector => "↑↓: Navigate packets | x: Export to PCAP | ESC/q: Close",
+    };
+
+    let status_text = Line::from(vec![
+        Span::styled(" ", Style::default().bg(Color::DarkGray)),
+        Span::styled(mode_help, Style::default().fg(Color::White).bg(Color::DarkGray)),
+    ]);
+
+    let paragraph = Paragraph::new(status_text)
+        .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::DarkGray)))
         .alignment(Alignment::Left);
 
     f.render_widget(paragraph, area);
@@ -209,24 +258,64 @@ fn draw_filter_input(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_connections_list(f: &mut Frame, area: Rect, app: &App) {
+    // Check for empty state
+    if app.filtered_connections.is_empty() {
+        let empty_msg = if app.connections.is_empty() {
+            vec![
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled("  No active connections detected", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                ]),
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled("  Waiting for network activity...", Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC)),
+                ]),
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled("  Make sure you're running with sudo/root privileges", Style::default().fg(Color::DarkGray)),
+                ]),
+            ]
+        } else {
+            vec![
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled("  No connections match your filters", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                ]),
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled("  Press ", Style::default().fg(Color::DarkGray)),
+                    Span::styled("ESC", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                    Span::styled(" to clear filters or ", Style::default().fg(Color::DarkGray)),
+                    Span::styled("/", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                    Span::styled(" to adjust them", Style::default().fg(Color::DarkGray)),
+                ]),
+            ]
+        };
+
+        let paragraph = Paragraph::new(empty_msg)
+            .block(Block::default().borders(Borders::ALL).title(" Active Connections "))
+            .alignment(Alignment::Left);
+
+        f.render_widget(paragraph, area);
+        return;
+    }
+
     // Calculate viewport dimensions
     let inner_area = area.inner(&ratatui::layout::Margin { vertical: 2, horizontal: 1 });
     let viewport_height = inner_area.height.saturating_sub(1) as usize; // Subtract header row
 
-    // Update app viewport height (we need to do this but can't mutate app here)
-    // This will be handled by updating scroll_offset calculations
-
     let header = Row::new(vec![
+        " ●",
         "PID",
         "Process",
         "Remote",
         "Proto",
-        "↑ Rate",
-        "↓ Rate",
+        "▲ Upload",
+        "▼ Download",
         "State",
         "Age",
     ])
-    .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+    .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
     .bottom_margin(1);
 
     // Calculate visible range
@@ -241,6 +330,15 @@ fn draw_connections_list(f: &mut Frame, area: Rect, app: &App) {
         .skip(scroll_offset)
         .take(viewport_height)
         .map(|(idx, conn)| {
+            let is_selected = idx == app.selected_index;
+
+            // Activity indicator
+            let activity_indicator = if conn.send_rate > 0.0 || conn.recv_rate > 0.0 {
+                "●"
+            } else {
+                "○"
+            };
+
             let pid_str = conn.pid.map(|p| p.to_string()).unwrap_or_else(|| "?".to_string());
 
             let remote = if let Some(ref host) = conn.remote_host {
@@ -249,29 +347,48 @@ fn draw_connections_list(f: &mut Frame, area: Rect, app: &App) {
                 format!("{}:{}", conn.remote_addr.ip(), conn.remote_addr.port())
             };
 
-            let style = if idx == app.selected_index {
-                Style::default().bg(Color::DarkGray).fg(Color::White)
-            } else {
-                Style::default()
+            // Add protocol icon
+            let protocol = match conn.protocol.as_str() {
+                "TCP" => " TCP",
+                "UDP" => " UDP",
+                _ => conn.protocol.as_str(),
             };
 
-            // Format age
-            let age = if conn.duration_secs < 60 {
-                format!("{}s", conn.duration_secs)
-            } else if conn.duration_secs < 3600 {
-                format!("{}m", conn.duration_secs / 60)
-            } else {
-                format!("{}h", conn.duration_secs / 3600)
+            // State with color coding
+            let state_display = match conn.state.as_str() {
+                "ESTABLISHED" => " ESTABLISHED",
+                "LISTEN" => " LISTEN",
+                "TIME_WAIT" => " TIME_WAIT",
+                "CLOSE_WAIT" => " CLOSE_WAIT",
+                _ => conn.state.as_str(),
             };
+
+            // Format age with icon
+            let age = if conn.duration_secs < 60 {
+                format!(" {}s", conn.duration_secs)
+            } else if conn.duration_secs < 3600 {
+                format!(" {}m", conn.duration_secs / 60)
+            } else {
+                format!(" {}h", conn.duration_secs / 3600)
+            };
+
+            let (bg_color, fg_color) = if is_selected {
+                (Color::Blue, Color::White)
+            } else {
+                (Color::Reset, Color::Reset)
+            };
+
+            let style = Style::default().bg(bg_color).fg(fg_color);
 
             Row::new(vec![
+                activity_indicator.to_string(),
                 pid_str,
                 conn.process_name.clone(),
                 remote,
-                conn.protocol.clone(),
+                protocol.to_string(),
                 format_rate(conn.send_rate),
                 format_rate(conn.recv_rate),
-                conn.state.clone(),
+                state_display.to_string(),
                 age,
             ])
             .style(style)
@@ -279,14 +396,15 @@ fn draw_connections_list(f: &mut Frame, area: Rect, app: &App) {
         .collect();
 
     let widths = [
-        Constraint::Length(8),
-        Constraint::Length(15),
-        Constraint::Min(25),
-        Constraint::Length(6),
-        Constraint::Length(12),
-        Constraint::Length(12),
-        Constraint::Length(15),
-        Constraint::Length(6),
+        Constraint::Length(3),   // Activity indicator
+        Constraint::Length(7),   // PID
+        Constraint::Length(15),  // Process
+        Constraint::Min(25),     // Remote
+        Constraint::Length(6),   // Proto
+        Constraint::Length(12),  // Upload rate
+        Constraint::Length(12),  // Download rate
+        Constraint::Length(15),  // State
+        Constraint::Length(7),   // Age
     ];
 
     // Create scroll indicator
@@ -314,9 +432,11 @@ fn draw_connections_list(f: &mut Frame, area: Rect, app: &App) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(format!(" Active Connections {} ", scroll_indicator)),
+                .border_style(Style::default().fg(Color::Cyan))
+                .title(format!("  Active Connections {} ", scroll_indicator))
+                .title_style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
         )
-        .highlight_style(Style::default().bg(Color::DarkGray));
+        .highlight_style(Style::default().bg(Color::Blue));
 
     f.render_widget(table, area);
 }
@@ -324,7 +444,6 @@ fn draw_connections_list(f: &mut Frame, area: Rect, app: &App) {
 fn draw_detail_panel(f: &mut Frame, area: Rect, app: &App) {
     let content = if let Some(conn) = app.selected_connection() {
         let pid_str = conn.pid.map(|p| p.to_string()).unwrap_or_else(|| "Unknown".to_string());
-        let process_info = format!("{} (PID: {})", conn.process_name, pid_str);
 
         let remote_info = if let Some(ref host) = conn.remote_host {
             format!("{}:{} → {}", conn.remote_addr.ip(), conn.remote_addr.port(), host)
@@ -332,75 +451,106 @@ fn draw_detail_panel(f: &mut Frame, area: Rect, app: &App) {
             format!("{}:{}", conn.remote_addr.ip(), conn.remote_addr.port())
         };
 
-        let protocol_info = format!("{} ({})", conn.protocol, conn.state);
-        let bytes_sent_str = format!("{} ", format_bytes(conn.bytes_sent));
-        let bytes_recv_str = format!("{}", format_bytes(conn.bytes_received));
-        let packets_info = format!("  |  Packets: ↑ {} ↓ {}",
+        let state_icon = match conn.state.as_str() {
+            "ESTABLISHED" => "",
+            "LISTEN" => "",
+            "TIME_WAIT" => "⏱",
+            "CLOSE_WAIT" => "⏳",
+            _ => "○",
+        };
+
+        let packets_info = format!("↑{} ↓{}",
             format_packets(conn.packets_sent),
             format_packets(conn.packets_received));
-        let send_rate_str = format!("{} ", format_rate(conn.send_rate));
-        let recv_rate_str = format!("{}", format_rate(conn.recv_rate));
 
-        // Create bandwidth bars
+        // Create bandwidth bars (smaller for detail panel)
         let max_rate = app.total_upload_rate.max(app.total_download_rate).max(1.0);
-        let upload_bar_len = ((conn.send_rate / max_rate) * 40.0) as usize;
-        let download_bar_len = ((conn.recv_rate / max_rate) * 40.0) as usize;
-        let upload_bar = "█".repeat(upload_bar_len) + &"░".repeat(40 - upload_bar_len);
-        let download_bar = "█".repeat(download_bar_len) + &"░".repeat(40 - download_bar_len);
+        let upload_bar_len = ((conn.send_rate / max_rate) * 30.0) as usize;
+        let download_bar_len = ((conn.recv_rate / max_rate) * 30.0) as usize;
+        let upload_bar = "▬".repeat(upload_bar_len) + &"─".repeat(30 - upload_bar_len);
+        let download_bar = "▬".repeat(download_bar_len) + &"─".repeat(30 - download_bar_len);
 
-        let duration_str = format!("{}s", conn.duration_secs);
+        let duration_str = if conn.duration_secs < 60 {
+            format!("{}s", conn.duration_secs)
+        } else if conn.duration_secs < 3600 {
+            format!("{}m {}s", conn.duration_secs / 60, conn.duration_secs % 60)
+        } else {
+            format!("{}h {}m", conn.duration_secs / 3600, (conn.duration_secs % 3600) / 60)
+        };
 
         vec![
             Line::from(vec![
-                Span::styled("Process: ", Style::default().fg(Color::Cyan)),
-                Span::raw(process_info),
+                Span::styled(" Process: ", Style::default().fg(Color::DarkGray)),
+                Span::styled(&conn.process_name, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(format!(" ({})", pid_str), Style::default().fg(Color::DarkGray)),
+                Span::raw("  │  "),
+                Span::styled("Remote: ", Style::default().fg(Color::DarkGray)),
+                Span::styled(remote_info.clone(), Style::default().fg(Color::Yellow)),
             ]),
             Line::from(vec![
-                Span::styled("Remote: ", Style::default().fg(Color::Cyan)),
-                Span::raw(remote_info),
+                Span::styled(" Protocol: ", Style::default().fg(Color::DarkGray)),
+                Span::styled(&conn.protocol, Style::default().fg(Color::Magenta)),
+                Span::raw("  │  "),
+                Span::styled("State: ", Style::default().fg(Color::DarkGray)),
+                Span::styled(format!("{} {}", state_icon, conn.state), Style::default().fg(Color::Green)),
+                Span::raw("  │  "),
+                Span::styled(" Duration: ", Style::default().fg(Color::DarkGray)),
+                Span::styled(duration_str.clone(), Style::default().fg(Color::Blue)),
             ]),
             Line::from(vec![
-                Span::styled("Protocol: ", Style::default().fg(Color::Cyan)),
-                Span::raw(protocol_info),
-            ]),
-            Line::from(vec![
-                Span::styled("Transfer: ", Style::default().fg(Color::Cyan)),
-                Span::styled("↑ ", Style::default().fg(Color::Red)),
-                Span::raw(bytes_sent_str),
-                Span::styled("↓ ", Style::default().fg(Color::Green)),
-                Span::raw(bytes_recv_str),
+                Span::styled(" Transfer: ", Style::default().fg(Color::DarkGray)),
+                Span::styled("▲ ", Style::default().fg(Color::Red)),
+                Span::styled(format_bytes(conn.bytes_sent), Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+                Span::raw("  "),
+                Span::styled("▼ ", Style::default().fg(Color::Green)),
+                Span::styled(format_bytes(conn.bytes_received), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                Span::raw("  │  "),
+                Span::styled("Packets: ", Style::default().fg(Color::DarkGray)),
                 Span::raw(packets_info),
             ]),
             Line::from(vec![
-                Span::styled("Rate: ", Style::default().fg(Color::Cyan)),
-                Span::styled("↑ ", Style::default().fg(Color::Red)),
-                Span::raw(send_rate_str),
-                Span::styled("↓ ", Style::default().fg(Color::Green)),
-                Span::raw(recv_rate_str),
+                Span::styled(" Rate:     ", Style::default().fg(Color::DarkGray)),
+                Span::styled("▲ ", Style::default().fg(Color::Red)),
+                Span::styled(format_rate(conn.send_rate), Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+                Span::raw(" "),
+                Span::styled(upload_bar.clone(), Style::default().fg(Color::Red)),
             ]),
             Line::from(vec![
-                Span::raw("      "),
-                Span::styled("↑ ", Style::default().fg(Color::Red)),
-                Span::styled(upload_bar, Style::default().fg(Color::Red)),
+                Span::raw("           "),
+                Span::styled("▼ ", Style::default().fg(Color::Green)),
+                Span::styled(format_rate(conn.recv_rate), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                Span::raw(" "),
+                Span::styled(download_bar.clone(), Style::default().fg(Color::Green)),
             ]),
             Line::from(vec![
-                Span::raw("      "),
-                Span::styled("↓ ", Style::default().fg(Color::Green)),
-                Span::styled(download_bar, Style::default().fg(Color::Green)),
-            ]),
-            Line::from(vec![
-                Span::styled("Duration: ", Style::default().fg(Color::Cyan)),
-                Span::raw(duration_str),
+                Span::styled(" Tip: Press ", Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC)),
+                Span::styled("Enter", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(" for detailed view  │  ", Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC)),
+                Span::styled("i", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(" for packet inspector", Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC)),
             ]),
         ]
     } else {
         vec![
-            Line::from(Span::raw("No connection selected")),
+            Line::from(vec![
+                Span::styled("  No connection selected. ", Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC)),
+                Span::styled("Use ", Style::default().fg(Color::DarkGray)),
+                Span::styled("↑↓", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(" or ", Style::default().fg(Color::DarkGray)),
+                Span::styled("j/k", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(" to navigate connections", Style::default().fg(Color::DarkGray)),
+            ]),
         ]
     };
 
     let paragraph = Paragraph::new(content)
-        .block(Block::default().borders(Borders::ALL).title("Connection Details"))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Magenta))
+                .title("  Connection Details ")
+                .title_style(Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD))
+        )
         .wrap(Wrap { trim: true });
 
     f.render_widget(paragraph, area);
@@ -689,22 +839,37 @@ fn draw_detail_view_popup(f: &mut Frame, app: &App) {
             Span::styled("Press ESC or Enter to close", Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC)),
         ]));
 
-        // Clear the background area
+        // Draw shadow effect (render a slightly larger darker block behind)
+        if popup_x > 0 && popup_y > 0 {
+            let shadow_area = Rect::new(
+                popup_x + 1,
+                popup_y + 1,
+                popup_width,
+                popup_height,
+            );
+            let shadow_block = Block::default()
+                .style(Style::default().bg(Color::Black).fg(Color::DarkGray));
+            f.render_widget(shadow_block, shadow_area);
+        }
+
+        // Clear the background area with semi-transparent effect
         let clear_block = Block::default()
             .style(Style::default().bg(Color::Black));
         f.render_widget(clear_block, popup_area);
 
-        // Draw the popup
+        // Draw the popup with improved styling
         let paragraph = Paragraph::new(content)
             .block(
                 Block::default()
                     .borders(Borders::ALL)
                     .border_type(BorderType::Double)
-                    .border_style(Style::default().fg(Color::Cyan))
-                    .title(" Connection Details (Full View) ")
+                    .border_style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+                    .title("  Connection Details (Full View)  ")
+                    .title_style(Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD))
                     .style(Style::default().bg(Color::Black)),
             )
-            .wrap(Wrap { trim: false });
+            .wrap(Wrap { trim: false })
+            .scroll((0, 0));
 
         f.render_widget(paragraph, popup_area);
     }

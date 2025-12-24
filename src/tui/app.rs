@@ -153,6 +153,8 @@ pub struct App {
     pub viewport_height: usize,
     pub total_upload_rate: f64,
     pub total_download_rate: f64,
+    pub upload_rate_history: Vec<f64>,
+    pub download_rate_history: Vec<f64>,
     pub should_quit: bool,
     pub paused: bool,
     pub sort_by: SortBy,
@@ -183,6 +185,8 @@ impl App {
             viewport_height: 10, // Will be updated based on terminal size
             total_upload_rate: 0.0,
             total_download_rate: 0.0,
+            upload_rate_history: Vec::new(),
+            download_rate_history: Vec::new(),
             should_quit: false,
             paused: false,
             sort_by: SortBy::DownloadRate,
@@ -233,6 +237,17 @@ impl App {
     fn update_total_rates(&mut self) {
         self.total_upload_rate = self.connections.iter().map(|c| c.send_rate).sum();
         self.total_download_rate = self.connections.iter().map(|c| c.recv_rate).sum();
+
+        // Track bandwidth history for sparkline graphs
+        self.upload_rate_history.push(self.total_upload_rate);
+        if self.upload_rate_history.len() > self.max_history_size {
+            self.upload_rate_history.remove(0);
+        }
+
+        self.download_rate_history.push(self.total_download_rate);
+        if self.download_rate_history.len() > self.max_history_size {
+            self.download_rate_history.remove(0);
+        }
     }
 
     fn sort_connections(&mut self) {
