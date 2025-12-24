@@ -72,25 +72,30 @@ cd os-network-monitor
 cargo build --release
 
 # The binary will be at target/release/netmon
-sudo target/release/netmon tui
+# Run in TUI mode (default)
+sudo target/release/netmon
 ```
 
 ## Usage
 
-### TUI Mode (Interactive)
+### TUI Mode (Interactive - Default)
 
 ```bash
-# Launch interactive TUI
-sudo netmon tui
+# Launch interactive TUI (default mode)
+sudo netmon
 
 # With process filter
-sudo netmon tui --process Chrome
+sudo netmon --process Chrome
 
 # With port filter
-sudo netmon tui --port 443
+sudo netmon --port 443
 
 # With protocol filter
-sudo netmon tui --protocol tcp
+sudo netmon --protocol tcp
+
+# Explicit TUI subcommand (also works)
+sudo netmon tui
+sudo netmon tui --process Chrome
 ```
 
 **TUI Controls:**
@@ -117,7 +122,7 @@ sudo netmon tui --protocol tcp
 - `e`: **Export** current view to CSV (`netmon_export.csv`)
 - `E` (Shift+e): **Export** current view to JSON (`netmon_export.json`)
 - `Esc`: Clear filter / Exit current mode
-- `q`: Quit application
+- `q` or `Ctrl+C`: Quit application
 
 **Detail View Mode:**
 - Press `Enter` or `d` while a connection is selected to view full details
@@ -208,7 +213,7 @@ Press `p` to pause/resume the display. When paused:
 | `E` | Export to JSON |
 | `x` (in inspector) | Export packets to PCAP |
 | `Esc` | Clear filter / Exit mode |
-| `q` | Quit |
+| `q` or `Ctrl+C` | Quit |
 
 ### Sort Options (Press `s` to cycle)
 1. **↓Rate** - Download rate (highest first)

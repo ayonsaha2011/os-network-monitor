@@ -142,7 +142,7 @@ async fn main() -> Result<()> {
         .init();
 
     // Handle list-devices command
-    if matches!(cli.mode, Mode::ListDevices) {
+    if matches!(cli.mode, Some(Mode::ListDevices)) {
         return list_devices();
     }
 
@@ -153,25 +153,33 @@ async fn main() -> Result<()> {
 
     // Run the selected mode
     match cli.mode {
-        Mode::Tui {
+        // TUI mode with subcommand
+        Some(Mode::Tui {
             process,
             port,
             protocol,
-        } => {
+        }) => {
             let filter = create_filter(process, port, protocol);
             run_tui(cli.device, filter).await
         }
-        Mode::Stream {
+        // Default TUI mode (no subcommand) - use global filters
+        None => {
+            let filter = create_filter(cli.process, cli.port, cli.protocol);
+            run_tui(cli.device, filter).await
+        }
+        // Stream mode
+        Some(Mode::Stream {
             format,
             process,
             port,
             protocol,
             interval,
-        } => {
+        }) => {
             let filter = create_filter(process, port, protocol);
             run_stream(cli.device, format.into(), filter, Duration::from_secs(interval)).await
         }
-        Mode::ListDevices => unreachable!(),
+        // List devices (already handled above)
+        Some(Mode::ListDevices) => unreachable!(),
     }
 }
 
