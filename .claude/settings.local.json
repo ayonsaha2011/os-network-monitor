@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(sw_vers:*)",
+      "Bash(lsof:*)",
+      "Bash(netstat:*)",
+      "Bash(host:*)",
+      "Bash(cargo build:*)"
+    ]
+  }
+}

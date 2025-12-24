@@ -1,0 +1,62 @@
+[package]
+name = "os-network-monitor"
+version = "0.1.0"
+edition = "2021"
+authors = ["Your Name <you@example.com>"]
+description = "Real-time network monitoring tool for macOS with TUI and CLI modes"
+license = "MIT"
+
+[[bin]]
+name = "netmon"
+path = "src/main.rs"
+
+[dependencies]
+# Packet capture and parsing
+pcap = "1.1"
+pnet = "0.34"
+
+# Async runtime
+tokio = { version = "1.35", features = ["full"] }
+hickory-resolver = "0.24"  # Previously trust-dns-resolver
+
+# TUI
+ratatui = "0.25"
+crossterm = "0.27"
+
+# CLI
+clap = { version = "4.4", features = ["derive"] }
+comfy-table = "7.1"
+colored = "2.1"
+
+# Concurrency
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+dashmap = "5.5"
+
+# Data structures
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+
+# Error handling
+anyhow = "1.0"
+thiserror = "1.0"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Utilities
+lru = "0.12"
+regex = "1.10"
+byte-unit = "5.1"
+atty = "0.2"
+libc = "0.2"
+
+[dev-dependencies]
+mockall = "0.12"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
